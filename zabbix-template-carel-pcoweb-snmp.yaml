@@ -1,0 +1,2309 @@
+zabbix_export:
+  version: '6.0'
+  date: '2026-04-14T00:00:00Z'
+  groups:
+    - uuid: 0000000000024abc9000000000000002
+      name: 'Templates/HVAC'
+  templates:
+    - uuid: 0000000000014abc9000000000000001
+      template: 'Carel pCOWeb SNMP'
+      name: 'Carel pCOWeb SNMP'
+      description: |
+        Template for Carel pCOWeb HVAC controller via SNMP (SNMPv1/v2c).
+        Based on the CAREL standard air conditioning MIB (CAREL-std-air-cond-MIB).
+
+        SNMP OID base: 1.3.6.1.4.1.9839
+          .1     = systm (pCOWeb agent info)
+          .2.0   = pCOWebInfo (pCO unit status)
+          .2.1.1 = digitalObjects (digital inputs, outputs, alarms, config flags)
+          .2.1.2 = analogObjects (temperature, humidity, pressure sensors; setpoints)
+          .2.1.3 = integerObjects (analog outputs, clock, configuration integers)
+
+        Monitors:
+          - System information (uptime, contact, location, name)
+          - pCOWeb agent firmware version
+          - Environmental sensors: room temperature, humidity, supply/outside air, condensers, pressures
+          - Refrigerant circuit data: EEV driver superheating, evaporation/suction/condensing temperatures and pressures
+          - Active temperature and humidity setpoints
+          - Analog control outputs (0-100%)
+          - Digital outputs (equipment running status: compressors, fans, heaters, humidifier)
+          - Digital inputs (remote signals, switches)
+          - All alarm conditions with Zabbix triggers (probe faults, equipment alarms, fire/flood)
+          - pCO controller unit connectivity via auto-discovery (status and communication error counts)
+          - eth0 network interface: operational status, traffic (bps), input/output error counters
+          - Physical memory usage (via HOST-MIB hrStorage; alert if >90%)
+          - pCOWeb critical process monitoring via auto-discovery (pcod, tcpmodbus, pcotrapd, pcomaild, pcoftppushd, webud, nginx)
+
+        Analog sensor values are transmitted as integer×10 (e.g. 235 = 23.5°C).
+        This template applies a ×0.1 multiplier preprocessing step to all analog sensor items.
+
+        Requirements:
+          - Zabbix 6.0 or newer
+          - SNMPv1 or SNMPv2c enabled on the pCOWeb ethernet card
+          - SNMP community string configured (default: public)
+          - UDP port 161 accessible from Zabbix server/proxy
+
+      groups:
+        - name: 'Templates/HVAC'
+      items:
+
+        # -----------------------------------------------------------------------
+        # System Information (standard MIB-2)
+        # -----------------------------------------------------------------------
+        - uuid: 0000000000034abc9000000000000003
+          name: 'Device Name'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.1.5.0
+          key: system.name
+          delay: 1h
+          history: 7d
+          trends: '0'
+          value_type: CHAR
+          description: 'Administratively assigned name for this managed node (MIB-2 sysName).'
+          inventory_link: NAME
+          tags:
+            - tag: component
+              value: system
+
+        - uuid: 0000000000044abc9000000000000004
+          name: 'Device Description'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.1.1.0
+          key: system.descr
+          delay: 1h
+          history: 7d
+          trends: '0'
+          value_type: CHAR
+          description: 'Textual description of the entity including hardware and firmware version (MIB-2 sysDescr).'
+          inventory_link: OS
+          tags:
+            - tag: component
+              value: system
+
+        - uuid: 0000000000054abc9000000000000005
+          name: 'Device Contact'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.1.4.0
+          key: system.contact
+          delay: 1h
+          history: 7d
+          trends: '0'
+          value_type: CHAR
+          description: 'Contact person for this managed node (MIB-2 sysContact).'
+          inventory_link: CONTACT
+          tags:
+            - tag: component
+              value: system
+
+        - uuid: 0000000000064abc9000000000000006
+          name: 'Device Location'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.1.6.0
+          key: system.location
+          delay: 1h
+          history: 7d
+          trends: '0'
+          value_type: CHAR
+          description: 'Physical location of this node (MIB-2 sysLocation).'
+          inventory_link: LOCATION
+          tags:
+            - tag: component
+              value: system
+
+        - uuid: 0000000000074abc9000000000000007
+          name: 'System Uptime'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.1.3.0
+          key: system.uptime
+          delay: 1m
+          history: 7d
+          units: uptime
+          description: 'Time since the pCOWeb network management was last re-initialized (MIB-2 sysUpTime). Value is in centiseconds; preprocessed to seconds.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.01'
+          tags:
+            - tag: component
+              value: system
+          triggers:
+            - uuid: 0000000000084abc9000000000000008
+              expression: 'last(/Carel pCOWeb SNMP/system.uptime)<10m'
+              name: 'pCOWeb has been restarted (uptime < 10m)'
+              priority: WARNING
+              description: 'pCOWeb uptime is less than 10 minutes. Device may have been restarted or lost power.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        # -----------------------------------------------------------------------
+        # pCOWeb Agent Information (1.3.6.1.4.1.9839.1)
+        # -----------------------------------------------------------------------
+        - uuid: 0000000000094abc9000000000000009
+          name: 'pCOWeb Agent Release'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.1.1.0
+          key: carel.agent.release
+          delay: 1h
+          history: 7d
+          description: 'Firmware release version of the pCOWeb agent (1.3.6.1.4.1.9839.1.1 - agentRelease).'
+          tags:
+            - tag: component
+              value: system
+
+        - uuid: 00000000000a4abc900000000000000a
+          name: 'pCOWeb Agent Code'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.1.2.0
+          key: carel.agent.code
+          delay: 1h
+          history: 7d
+          description: 'Code identifying the pCOWeb agent type (1.3.6.1.4.1.9839.1.2 - agentCode). Value 2 = pCOWeb.'
+          tags:
+            - tag: component
+              value: system
+
+        # -----------------------------------------------------------------------
+        # Environmental Sensors (analogObjects 1.3.6.1.4.1.9839.2.1.2)
+        # All values are integer×10; preprocessing multiplier 0.1 converts to real units.
+        # -----------------------------------------------------------------------
+        - uuid: 00000000000b4abc900000000000000b
+          name: 'Room Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.4.0
+          key: carel.sensor.room.temp
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'Room temperature probe reading (analogObjects.4 - room-temp). SNMP value is °C×10 (or °F×10 if configured for Fahrenheit). Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: sensor
+            - tag: sensor
+              value: temperature
+
+        - uuid: 00000000000c4abc900000000000000c
+          name: 'Room Humidity'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.1.0
+          key: carel.sensor.room.humid
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: '%'
+          description: 'Room relative humidity probe reading (analogObjects.1 - room-humid). SNMP value is %×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: sensor
+            - tag: sensor
+              value: humidity
+
+        - uuid: 00000000000d4abc900000000000000d
+          name: 'Supply Air Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.5.0
+          key: carel.sensor.supply.air.temp
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'Air outlet (supply air) temperature probe reading (analogObjects.5 - supply-air-temp). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: sensor
+            - tag: sensor
+              value: temperature
+
+        - uuid: 00000000000e4abc900000000000000e
+          name: 'Outside Air Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.6.0
+          key: carel.sensor.outside.air.temp
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'Outside ambient air temperature probe reading (analogObjects.6 - ext-air-temp). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: sensor
+            - tag: sensor
+              value: temperature
+
+        - uuid: 00000000000f4abc900000000000000f
+          name: 'Condenser 1 Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.7.0
+          key: carel.sensor.cond1.temp
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'Condenser circuit 1 temperature probe reading (analogObjects.7 - temp-cond1). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: sensor
+            - tag: sensor
+              value: temperature
+
+        - uuid: 0000000000104abc9000000000000010
+          name: 'Condenser 2 Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.8.0
+          key: carel.sensor.cond2.temp
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'Condenser circuit 2 temperature probe reading (analogObjects.8 - temp-cond2). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: sensor
+            - tag: sensor
+              value: temperature
+
+        - uuid: 0000000000114abc9000000000000011
+          name: 'Water Recovery Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.9.0
+          key: carel.sensor.recovery.temp
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'Water recovery circuit temperature reading (analogObjects.9 - recovery-temp). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: sensor
+            - tag: sensor
+              value: temperature
+
+        - uuid: 0000000000124abc9000000000000012
+          name: 'Pressure Probe 1'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.2.0
+          key: carel.sensor.pressure1
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: bar
+          description: 'Refrigerant pressure probe 1 reading (analogObjects.2 - pressure1). SNMP value is bar×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: sensor
+            - tag: sensor
+              value: pressure
+
+        - uuid: 0000000000134abc9000000000000013
+          name: 'Pressure Probe 2'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.3.0
+          key: carel.sensor.pressure2
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: bar
+          description: 'Refrigerant pressure probe 2 reading (analogObjects.3 - pressure2). SNMP value is bar×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: sensor
+            - tag: sensor
+              value: pressure
+
+        # -----------------------------------------------------------------------
+        # EEV Driver 1 - Refrigerant Circuit 1 (analogObjects .78-.82)
+        # -----------------------------------------------------------------------
+        - uuid: 0000000000144abc9000000000000014
+          name: 'Driver 1: Superheating'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.78.0
+          key: carel.driver1.superheat
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'EEV driver 1 current superheating value (analogObjects.78 - actual-sheat-d1). Optimal superheating typically 5-8°C. SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: refrigerant
+            - tag: circuit
+              value: '1'
+
+        - uuid: 0000000000154abc9000000000000015
+          name: 'Driver 1: Evaporation Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.79.0
+          key: carel.driver1.evap.temp
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'EEV driver 1 evaporation (saturation) temperature (analogObjects.79 - saturation-temp-d1). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: refrigerant
+            - tag: circuit
+              value: '1'
+
+        - uuid: 0000000000164abc9000000000000016
+          name: 'Driver 1: Suction Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.80.0
+          key: carel.driver1.suction.temp
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'EEV driver 1 suction line temperature at compressor inlet (analogObjects.80 - suction-temp-d1). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: refrigerant
+            - tag: circuit
+              value: '1'
+
+        - uuid: 0000000000174abc9000000000000017
+          name: 'Driver 1: Evaporation Pressure'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.81.0
+          key: carel.driver1.evap.pressure
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: bar
+          description: 'EEV driver 1 evaporation (low-side) pressure (analogObjects.81 - suction-press-d1). SNMP value is bar×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: refrigerant
+            - tag: circuit
+              value: '1'
+
+        - uuid: 0000000000184abc9000000000000018
+          name: 'Driver 1: Condensing Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.82.0
+          key: carel.driver1.cond.temp
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'EEV driver 1 condensing temperature (analogObjects.82 - cond-temperature-d1). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: refrigerant
+            - tag: circuit
+              value: '1'
+
+        # -----------------------------------------------------------------------
+        # EEV Driver 2 - Refrigerant Circuit 2 (analogObjects .83-.87)
+        # -----------------------------------------------------------------------
+        - uuid: 0000000000194abc9000000000000019
+          name: 'Driver 2: Superheating'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.83.0
+          key: carel.driver2.superheat
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'EEV driver 2 current superheating value (analogObjects.83 - actual-sheat-d2). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: refrigerant
+            - tag: circuit
+              value: '2'
+
+        - uuid: 00000000001a4abc900000000000001a
+          name: 'Driver 2: Evaporation Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.84.0
+          key: carel.driver2.evap.temp
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'EEV driver 2 evaporation (saturation) temperature (analogObjects.84 - saturation-temp-d2). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: refrigerant
+            - tag: circuit
+              value: '2'
+
+        - uuid: 00000000001b4abc900000000000001b
+          name: 'Driver 2: Suction Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.85.0
+          key: carel.driver2.suction.temp
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'EEV driver 2 suction line temperature at compressor inlet (analogObjects.85 - suction-temp-d2). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: refrigerant
+            - tag: circuit
+              value: '2'
+
+        - uuid: 00000000001c4abc900000000000001c
+          name: 'Driver 2: Evaporation Pressure'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.86.0
+          key: carel.driver2.evap.pressure
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: bar
+          description: 'EEV driver 2 evaporation (low-side) pressure (analogObjects.86 - suction-press-d2). SNMP value is bar×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: refrigerant
+            - tag: circuit
+              value: '2'
+
+        - uuid: 00000000001d4abc900000000000001d
+          name: 'Driver 2: Condensing Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.87.0
+          key: carel.driver2.cond.temp
+          delay: 1m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'EEV driver 2 condensing temperature (analogObjects.87 - cond-temperature-d2). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: refrigerant
+            - tag: circuit
+              value: '2'
+
+        # -----------------------------------------------------------------------
+        # Control Setpoints (analogObjects .10, .13)
+        # -----------------------------------------------------------------------
+        - uuid: 00000000001e4abc900000000000001e
+          name: 'Temperature Setpoint'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.10.0
+          key: carel.setpoint.temp
+          delay: 5m
+          history: 30d
+          value_type: FLOAT
+          units: °C
+          description: 'Active temperature setpoint (analogObjects.10 - sel-set-temp). Default 23.0°C (230 raw). SNMP value is °C×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: control
+
+        - uuid: 00000000001f4abc900000000000001f
+          name: 'Humidity Setpoint'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.2.13.0
+          key: carel.setpoint.humid
+          delay: 5m
+          history: 30d
+          value_type: FLOAT
+          units: '%'
+          description: 'Active humidity setpoint (analogObjects.13 - sel-set-humid). Default 50.0% (500 raw). SNMP value is %×10. Preprocessed: divide by 10.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: control
+
+        # -----------------------------------------------------------------------
+        # Analog Outputs (integerObjects .1-.4)
+        # Values represent output position as percentage (0-100%)
+        # -----------------------------------------------------------------------
+        - uuid: 0000000000204abc9000000000000020
+          name: 'Analog Output 1'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.3.1.0
+          key: carel.aout.1
+          delay: 1m
+          history: 30d
+          units: '%'
+          description: 'Analog output 1 position (integerObjects.1 - pco2-aout-1). Typically used for cooling coil valve or condenser fan speed control. Range 0-100%.'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 0000000000214abc9000000000000021
+          name: 'Analog Output 2'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.3.2.0
+          key: carel.aout.2
+          delay: 1m
+          history: 30d
+          units: '%'
+          description: 'Analog output 2 position (integerObjects.2 - pco2-aout-2). Typically used for heating coil valve, humidifier control or outlet fan speed. Range 0-100%.'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 0000000000224abc9000000000000022
+          name: 'Analog Output 3'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.3.3.0
+          key: carel.aout.3
+          delay: 1m
+          history: 30d
+          units: '%'
+          description: 'Analog output 3 position (integerObjects.3 - pco2-aout-3). Range 0-100%.'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 0000000000234abc9000000000000023
+          name: 'Analog Output 4'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.3.4.0
+          key: carel.aout.4
+          delay: 1m
+          history: 30d
+          units: '%'
+          description: 'Analog output 4 position (integerObjects.4 - pco2-aout-4). Range 0-100%.'
+          tags:
+            - tag: component
+              value: output
+
+        # -----------------------------------------------------------------------
+        # Digital Outputs - Equipment Running Status (digitalObjects .15-.27)
+        # 0=Off, 1=On
+        # -----------------------------------------------------------------------
+        - uuid: 0000000000244abc9000000000000024
+          name: 'Digital Output 1'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.15.0
+          key: carel.dout.1
+          delay: 1m
+          history: 30d
+          description: 'Digital output 1 state (digitalObjects.15 - pco2-dout-1). Typically compressor 1 or main fan. 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 0000000000254abc9000000000000025
+          name: 'Digital Output 2'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.16.0
+          key: carel.dout.2
+          delay: 1m
+          history: 30d
+          description: 'Digital output 2 state (digitalObjects.16 - pco2-dout-2). Typically compressor 2. 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 0000000000264abc9000000000000026
+          name: 'Digital Output 3'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.17.0
+          key: carel.dout.3
+          delay: 1m
+          history: 30d
+          description: 'Digital output 3 state (digitalObjects.17 - pco2-dout-3). Typically heater 1 or cooling stage. 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 0000000000274abc9000000000000027
+          name: 'Digital Output 4'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.18.0
+          key: carel.dout.4
+          delay: 1m
+          history: 30d
+          description: 'Digital output 4 state (digitalObjects.18 - pco2-dout-4). Typically heater 2. 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 0000000000284abc9000000000000028
+          name: 'Digital Output 5'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.19.0
+          key: carel.dout.5
+          delay: 1m
+          history: 30d
+          description: 'Digital output 5 state (digitalObjects.19 - pco2-dout-5). Typically humidifier or dehumidifier. 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 0000000000294abc9000000000000029
+          name: 'Digital Output 6'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.20.0
+          key: carel.dout.6
+          delay: 1m
+          history: 30d
+          description: 'Digital output 6 state (digitalObjects.20 - pco2-dout-6). 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 00000000002a4abc900000000000002a
+          name: 'Digital Output 7'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.21.0
+          key: carel.dout.7
+          delay: 1m
+          history: 30d
+          description: 'Digital output 7 state (digitalObjects.21 - pco2-dout-7). May be configured as minor alarm relay. 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 00000000002b4abc900000000000002b
+          name: 'Digital Output 8'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.22.0
+          key: carel.dout.8
+          delay: 1m
+          history: 30d
+          description: 'Digital output 8 state (digitalObjects.22 - pco2-dout-8). May be configured as serious alarm relay. 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 00000000002c4abc900000000000002c
+          name: 'Digital Output 9'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.23.0
+          key: carel.dout.9
+          delay: 1m
+          history: 30d
+          description: 'Digital output 9 state (digitalObjects.23 - pco2-dout-9). 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 00000000002d4abc900000000000002d
+          name: 'Digital Output 10'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.24.0
+          key: carel.dout.10
+          delay: 1m
+          history: 30d
+          description: 'Digital output 10 state (digitalObjects.24 - pco2-dout-10). 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 00000000002e4abc900000000000002e
+          name: 'Digital Output 11'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.25.0
+          key: carel.dout.11
+          delay: 1m
+          history: 30d
+          description: 'Digital output 11 state (digitalObjects.25 - pco2-dout-11). 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 00000000002f4abc900000000000002f
+          name: 'Digital Output 12'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.26.0
+          key: carel.dout.12
+          delay: 1m
+          history: 30d
+          description: 'Digital output 12 state (digitalObjects.26 - pco2-dout-12). 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        - uuid: 0000000000304abc9000000000000030
+          name: 'Digital Output 13'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.27.0
+          key: carel.dout.13
+          delay: 1m
+          history: 30d
+          description: 'Digital output 13 state (digitalObjects.27 - pco2-dout-13). 0=Off, 1=On.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: output
+
+        # -----------------------------------------------------------------------
+        # Digital Inputs (digitalObjects .1-.11)
+        # 0=Open/Inactive, 1=Closed/Active
+        # -----------------------------------------------------------------------
+        - uuid: 0000000000314abc9000000000000031
+          name: 'Digital Input 1'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.1.0
+          key: carel.din.1
+          delay: 1m
+          history: 30d
+          description: 'Digital input 1 state (digitalObjects.1 - digital-input-1). 0=Open/Inactive, 1=Closed/Active. Configurable function (see dig-inp-1-conf).'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: input
+
+        - uuid: 0000000000324abc9000000000000032
+          name: 'Digital Input 2'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.2.0
+          key: carel.din.2
+          delay: 1m
+          history: 30d
+          description: 'Digital input 2 state (digitalObjects.2 - digital-input-2). 0=Open/Inactive, 1=Closed/Active.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: input
+
+        - uuid: 0000000000334abc9000000000000033
+          name: 'Digital Input 3'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.3.0
+          key: carel.din.3
+          delay: 1m
+          history: 30d
+          description: 'Digital input 3 state (digitalObjects.3 - digital-input-3). 0=Open/Inactive, 1=Closed/Active.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: input
+
+        - uuid: 0000000000344abc9000000000000034
+          name: 'Digital Input 4'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.4.0
+          key: carel.din.4
+          delay: 1m
+          history: 30d
+          description: 'Digital input 4 state (digitalObjects.4 - digital-input-4). 0=Open/Inactive, 1=Closed/Active.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: input
+
+        - uuid: 0000000000354abc9000000000000035
+          name: 'Digital Input 5'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.5.0
+          key: carel.din.5
+          delay: 1m
+          history: 30d
+          description: 'Digital input 5 state (digitalObjects.5 - digital-input-5). 0=Open/Inactive, 1=Closed/Active. Configurable: high-pressure switch, remote On/Off, or dehumidification contact.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: input
+
+        - uuid: 0000000000364abc9000000000000036
+          name: 'Digital Input 6'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.6.0
+          key: carel.din.6
+          delay: 1m
+          history: 30d
+          description: 'Digital input 6 state (digitalObjects.6 - digital-input-6). 0=Open/Inactive, 1=Closed/Active.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: input
+
+        - uuid: 0000000000374abc9000000000000037
+          name: 'Digital Input 7'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.7.0
+          key: carel.din.7
+          delay: 1m
+          history: 30d
+          description: 'Digital input 7 state (digitalObjects.7 - digital-input-7). 0=Open/Inactive, 1=Closed/Active.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: input
+
+        - uuid: 0000000000384abc9000000000000038
+          name: 'Digital Input 8'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.8.0
+          key: carel.din.8
+          delay: 1m
+          history: 30d
+          description: 'Digital input 8 state (digitalObjects.8 - digital-input-8). 0=Open/Inactive, 1=Closed/Active.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: input
+
+        - uuid: 0000000000394abc9000000000000039
+          name: 'Digital Input 9'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.9.0
+          key: carel.din.9
+          delay: 1m
+          history: 30d
+          description: 'Digital input 9 state (digitalObjects.9 - digital-input-9). 0=Open/Inactive, 1=Closed/Active.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: input
+
+        - uuid: 00000000003a4abc900000000000003a
+          name: 'Digital Input 10'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.10.0
+          key: carel.din.10
+          delay: 1m
+          history: 30d
+          description: 'Digital input 10 state (digitalObjects.10 - digital-input-10). 0=Open/Inactive, 1=Closed/Active.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: input
+
+        - uuid: 00000000003b4abc900000000000003b
+          name: 'Humidifier Water Level Contact'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.11.0
+          key: carel.humid.water.level
+          delay: 1m
+          history: 30d
+          description: 'Humidifier water level contact state (digitalObjects.11 - level-hum1). 0=Normal water level, 1=Low water level (alarm).'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: humidifier
+
+        # -----------------------------------------------------------------------
+        # Alarm Items with Triggers (digitalObjects .28-.67)
+        # 0=No alarm (OK), 1=Alarm active
+        # -----------------------------------------------------------------------
+        - uuid: 00000000003c4abc900000000000003c
+          name: 'Alarm: Compressor 1 Generic Fault'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.28.0
+          key: carel.alarm.comp1
+          delay: 1m
+          history: 30d
+          description: 'Generic compressor 1 alarm (digitalObjects.28 - mal-alarm-comp1). 0=No alarm, 1=Alarm active.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000003d4abc900000000000003d
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.comp1)=1'
+              name: 'Compressor 1 Generic Fault Alarm'
+              priority: HIGH
+              description: 'Compressor 1 has reported a generic fault. Immediate attention required.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 00000000003e4abc900000000000003e
+          name: 'Alarm: Compressor 2 Generic Fault'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.29.0
+          key: carel.alarm.comp2
+          delay: 1m
+          history: 30d
+          description: 'Generic compressor 2 alarm (digitalObjects.29 - mal-alarm-comp2). 0=No alarm, 1=Alarm active.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000003f4abc900000000000003f
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.comp2)=1'
+              name: 'Compressor 2 Generic Fault Alarm'
+              priority: HIGH
+              description: 'Compressor 2 has reported a generic fault. Immediate attention required.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000404abc9000000000000040
+          name: 'Alarm: Low Pressure Circuit 1'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.30.0
+          key: carel.alarm.low.press.c1
+          delay: 1m
+          history: 30d
+          description: 'Low refrigerant pressure alarm on compressor 1 circuit (digitalObjects.30 - mal-low-pres-c1). 0=Normal, 1=Low pressure alarm.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000414abc9000000000000041
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.low.press.c1)=1'
+              name: 'Low Pressure Alarm - Compressor 1 Circuit'
+              priority: HIGH
+              description: 'Low refrigerant pressure detected on compressor 1 circuit. Check refrigerant charge and low-pressure switch.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000424abc9000000000000042
+          name: 'Alarm: Low Pressure Circuit 2'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.31.0
+          key: carel.alarm.low.press.c2
+          delay: 1m
+          history: 30d
+          description: 'Low refrigerant pressure alarm on compressor 2 circuit (digitalObjects.31 - mal-low-pres-c2). 0=Normal, 1=Low pressure alarm.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000434abc9000000000000043
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.low.press.c2)=1'
+              name: 'Low Pressure Alarm - Compressor 2 Circuit'
+              priority: HIGH
+              description: 'Low refrigerant pressure detected on compressor 2 circuit. Check refrigerant charge and low-pressure switch.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000444abc9000000000000044
+          name: 'Alarm: Air Flow Fault'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.32.0
+          key: carel.alarm.air.flow
+          delay: 1m
+          history: 30d
+          description: 'Air flow switch alarm (digitalObjects.32 - mal-air-flow). 0=Normal air flow, 1=Air flow fault. Triggers after delay configured in delay-air-flow parameter.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000454abc9000000000000045
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.air.flow)=1'
+              name: 'Air Flow Fault Alarm'
+              priority: HIGH
+              description: 'Air flow fault detected. Check air handling unit fan, belt, and air filter for blockage.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000464abc9000000000000046
+          name: 'Alarm: Fan Overload'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.33.0
+          key: carel.alarm.fan.overload
+          delay: 1m
+          history: 30d
+          description: 'Fan motor overload alarm (digitalObjects.33 - mal-fan-overl). 0=Normal, 1=Overload detected.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000474abc9000000000000047
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.fan.overload)=1'
+              name: 'Fan Overload Alarm'
+              priority: HIGH
+              description: 'Fan motor overload detected. Check fan motor, contactor, and thermal relay.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000484abc9000000000000048
+          name: 'Alarm: Heater 1 Overload'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.34.0
+          key: carel.alarm.heater1.overload
+          delay: 1m
+          history: 30d
+          description: 'Heater 1 overload alarm (digitalObjects.34 - mal-heat-overl1). 0=Normal, 1=Overload detected.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000494abc9000000000000049
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.heater1.overload)=1'
+              name: 'Heater 1 Overload Alarm'
+              priority: HIGH
+              description: 'Heater 1 overload detected. Check heating element, contactor, and thermal relay.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 00000000004a4abc900000000000004a
+          name: 'Alarm: Heater 2 Overload'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.35.0
+          key: carel.alarm.heater2.overload
+          delay: 1m
+          history: 30d
+          description: 'Heater 2 overload alarm (digitalObjects.35 - mal-heat-overl2). 0=Normal, 1=Overload detected.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000004b4abc900000000000004b
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.heater2.overload)=1'
+              name: 'Heater 2 Overload Alarm'
+              priority: HIGH
+              description: 'Heater 2 overload detected. Check heating element, contactor, and thermal relay.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 00000000004c4abc900000000000004c
+          name: 'Alarm: Fire/Smoke Detected'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.36.0
+          key: carel.alarm.fire.smoke
+          delay: 1m
+          history: 30d
+          description: 'Fire or smoke alarm (digitalObjects.36 - mal-fire-smoke). 0=No alarm, 1=Fire/smoke detected.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000004d4abc900000000000004d
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.fire.smoke)=1'
+              name: 'CRITICAL: Fire/Smoke Alarm'
+              priority: DISASTER
+              description: 'Fire or smoke detected by the HVAC controller. Follow fire emergency procedures immediately.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 00000000004e4abc900000000000004e
+          name: 'Alarm: Dirty Air Filter'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.37.0
+          key: carel.alarm.dirty.filter
+          delay: 5m
+          history: 30d
+          description: 'Dirty air filter alarm (digitalObjects.37 - mal-air-filter). 0=Filter OK, 1=Filter dirty/clogged.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000004f4abc900000000000004f
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.dirty.filter)=1'
+              name: 'Dirty Air Filter - Maintenance Required'
+              priority: WARNING
+              description: 'Air filter is dirty or clogged. Clean or replace the air filter to restore proper airflow.'
+              tags:
+                - tag: scope
+                  value: maintenance
+
+        - uuid: 0000000000504abc9000000000000050
+          name: 'Alarm: High Ambient Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.38.0
+          key: carel.alarm.high.room.temp
+          delay: 1m
+          history: 30d
+          description: 'High ambient temperature alarm (digitalObjects.38 - mal-h-room-temp). 0=Temperature normal, 1=High temperature alarm. Threshold set by high-room-temp + sel-set-temp.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000514abc9000000000000051
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.high.room.temp)=1'
+              name: 'High Ambient Temperature Alarm'
+              priority: AVERAGE
+              description: 'Room temperature has exceeded the high temperature alarm threshold. Check HVAC cooling capacity.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000524abc9000000000000052
+          name: 'Alarm: Low Ambient Temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.39.0
+          key: carel.alarm.low.room.temp
+          delay: 1m
+          history: 30d
+          description: 'Low ambient temperature alarm (digitalObjects.39 - mal-l-room-temp). 0=Temperature normal, 1=Low temperature alarm. Threshold set by low-room-temp + sel-set-temp.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000534abc9000000000000053
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.low.room.temp)=1'
+              name: 'Low Ambient Temperature Alarm'
+              priority: AVERAGE
+              description: 'Room temperature has fallen below the low temperature alarm threshold. Check HVAC heating capacity.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000544abc9000000000000054
+          name: 'Alarm: High Ambient Humidity'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.40.0
+          key: carel.alarm.high.humid
+          delay: 1m
+          history: 30d
+          description: 'High ambient humidity alarm (digitalObjects.40 - mal-high-humid). 0=Humidity normal, 1=High humidity alarm. Threshold set by high-room-humid + sel-set-humid.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000554abc9000000000000055
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.high.humid)=1'
+              name: 'High Ambient Humidity Alarm'
+              priority: AVERAGE
+              description: 'Room humidity has exceeded the high humidity alarm threshold. Check dehumidification operation.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000564abc9000000000000056
+          name: 'Alarm: Low Ambient Humidity'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.41.0
+          key: carel.alarm.low.humid
+          delay: 1m
+          history: 30d
+          description: 'Low ambient humidity alarm (digitalObjects.41 - mal-low-humid). 0=Humidity normal, 1=Low humidity alarm. Threshold set by low-room-humid + sel-set-humid.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000574abc9000000000000057
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.low.humid)=1'
+              name: 'Low Ambient Humidity Alarm'
+              priority: AVERAGE
+              description: 'Room humidity has fallen below the low humidity alarm threshold. Check humidifier operation.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000584abc9000000000000058
+          name: 'Alarm: Compressor 1 Operating Hours Threshold'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.42.0
+          key: carel.alarm.comp1.hours
+          delay: 5m
+          history: 30d
+          description: 'Compressor 1 operating hour threshold alarm (digitalObjects.42 - mal-h-valve-c1). 0=OK, 1=Threshold exceeded. Threshold set by thr-h-hour-c1 (×1000 hours).'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000594abc9000000000000059
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.comp1.hours)=1'
+              name: 'Compressor 1 Operating Hours Threshold Exceeded'
+              priority: WARNING
+              description: 'Compressor 1 has exceeded its operating hours threshold. Schedule maintenance.'
+              tags:
+                - tag: scope
+                  value: maintenance
+
+        - uuid: 00000000005a4abc900000000000005a
+          name: 'Alarm: Compressor 2 Operating Hours Threshold'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.43.0
+          key: carel.alarm.comp2.hours
+          delay: 5m
+          history: 30d
+          description: 'Compressor 2 operating hour threshold alarm (digitalObjects.43 - mal-h-valve-c2). 0=OK, 1=Threshold exceeded. Threshold set by thr-h-hour-c2 (×1000 hours).'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000005b4abc900000000000005b
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.comp2.hours)=1'
+              name: 'Compressor 2 Operating Hours Threshold Exceeded'
+              priority: WARNING
+              description: 'Compressor 2 has exceeded its operating hours threshold. Schedule maintenance.'
+              tags:
+                - tag: scope
+                  value: maintenance
+
+        - uuid: 00000000005c4abc900000000000005c
+          name: 'Alarm: Fan Operating Hours Threshold'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.44.0
+          key: carel.alarm.fan.hours
+          delay: 5m
+          history: 30d
+          description: 'Fan operating hour threshold alarm (digitalObjects.44 - mal-h-main-fan). 0=OK, 1=Threshold exceeded. Threshold set by thr-h-main-fan (×1000 hours).'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000005d4abc900000000000005d
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.fan.hours)=1'
+              name: 'Fan Operating Hours Threshold Exceeded'
+              priority: WARNING
+              description: 'Fan has exceeded its operating hours threshold. Schedule maintenance (belt, bearings, lubrication).'
+              tags:
+                - tag: scope
+                  value: maintenance
+
+        # --- Probe/Sensor Fault Alarms ---
+        - uuid: 00000000005e4abc900000000000005e
+          name: 'Fault: Room Temperature Probe'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.45.0
+          key: carel.fault.room.temp.probe
+          delay: 1m
+          history: 30d
+          description: 'Room temperature probe fault (digitalObjects.45 - mal-room-temp). 0=Probe OK, 1=Probe faulty or disconnected. Temperature readings unreliable when active.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000005f4abc900000000000005f
+              expression: 'last(/Carel pCOWeb SNMP/carel.fault.room.temp.probe)=1'
+              name: 'Room Temperature Probe Fault'
+              priority: AVERAGE
+              description: 'Room temperature probe is faulty or disconnected. Check probe wiring and sensor.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000604abc9000000000000060
+          name: 'Fault: Recovery Temperature Probe'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.46.0
+          key: carel.fault.recovery.temp.probe
+          delay: 1m
+          history: 30d
+          description: 'Recovery temperature probe fault (digitalObjects.46 - mal-temp-recovery). 0=Probe OK, 1=Probe faulty or disconnected.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000614abc9000000000000061
+              expression: 'last(/Carel pCOWeb SNMP/carel.fault.recovery.temp.probe)=1'
+              name: 'Recovery Temperature Probe Fault'
+              priority: AVERAGE
+              description: 'Recovery temperature probe is faulty or disconnected. Check probe wiring and sensor.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000624abc9000000000000062
+          name: 'Fault: Outside Temperature Probe'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.47.0
+          key: carel.fault.outside.temp.probe
+          delay: 1m
+          history: 30d
+          description: 'Outside temperature probe fault (digitalObjects.47 - mal-ext-temp). 0=Probe OK, 1=Probe faulty or disconnected.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000634abc9000000000000063
+              expression: 'last(/Carel pCOWeb SNMP/carel.fault.outside.temp.probe)=1'
+              name: 'Outside Temperature Probe Fault'
+              priority: AVERAGE
+              description: 'Outside temperature probe is faulty or disconnected. Compensation function may be affected.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000644abc9000000000000064
+          name: 'Fault: Outlet (Supply) Temperature Probe'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.48.0
+          key: carel.fault.outlet.temp.probe
+          delay: 1m
+          history: 30d
+          description: 'Air outlet (supply air) temperature probe fault (digitalObjects.48 - mal-supply-temp). 0=Probe OK, 1=Probe faulty or disconnected.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000654abc9000000000000065
+              expression: 'last(/Carel pCOWeb SNMP/carel.fault.outlet.temp.probe)=1'
+              name: 'Outlet Temperature Probe Fault'
+              priority: AVERAGE
+              description: 'Air outlet temperature probe is faulty or disconnected. Supply air limit function may be affected.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000664abc9000000000000066
+          name: 'Fault: Room Humidity Probe'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.49.0
+          key: carel.fault.room.humid.probe
+          delay: 1m
+          history: 30d
+          description: 'Room humidity probe fault (digitalObjects.49 - mal-room-humid). 0=Probe OK, 1=Probe faulty or disconnected. Humidity control and alarms unreliable when active.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000674abc9000000000000067
+              expression: 'last(/Carel pCOWeb SNMP/carel.fault.room.humid.probe)=1'
+              name: 'Room Humidity Probe Fault'
+              priority: AVERAGE
+              description: 'Room humidity probe is faulty or disconnected. Check probe wiring and sensor.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000684abc9000000000000068
+          name: 'Fault: Pressure Probe 1'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.50.0
+          key: carel.fault.pressure1.probe
+          delay: 1m
+          history: 30d
+          description: 'Pressure probe 1 fault (digitalObjects.50 - mal-pressure1). 0=Probe OK, 1=Probe faulty or disconnected.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000694abc9000000000000069
+              expression: 'last(/Carel pCOWeb SNMP/carel.fault.pressure1.probe)=1'
+              name: 'Pressure Probe 1 Fault'
+              priority: AVERAGE
+              description: 'Pressure probe 1 is faulty or disconnected. Circuit 1 pressure readings unreliable.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 00000000006a4abc900000000000006a
+          name: 'Fault: Pressure Probe 2'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.51.0
+          key: carel.fault.pressure2.probe
+          delay: 1m
+          history: 30d
+          description: 'Pressure probe 2 fault (digitalObjects.51 - mal-pressure2). 0=Probe OK, 1=Probe faulty or disconnected.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000006b4abc900000000000006b
+              expression: 'last(/Carel pCOWeb SNMP/carel.fault.pressure2.probe)=1'
+              name: 'Pressure Probe 2 Fault'
+              priority: AVERAGE
+              description: 'Pressure probe 2 is faulty or disconnected. Circuit 2 pressure readings unreliable.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 00000000006c4abc900000000000006c
+          name: 'Fault: Condenser Temperature Probe 1'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.52.0
+          key: carel.fault.cond.temp1.probe
+          delay: 1m
+          history: 30d
+          description: 'Condenser 1 temperature probe fault (digitalObjects.52 - mal-temp-cond1). 0=Probe OK, 1=Probe faulty or disconnected.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000006d4abc900000000000006d
+              expression: 'last(/Carel pCOWeb SNMP/carel.fault.cond.temp1.probe)=1'
+              name: 'Condenser Temperature Probe 1 Fault'
+              priority: AVERAGE
+              description: 'Condenser 1 temperature probe is faulty or disconnected. Condenser fan control may be affected.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 00000000006e4abc900000000000006e
+          name: 'Fault: Condenser Temperature Probe 2'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.53.0
+          key: carel.fault.cond.temp2.probe
+          delay: 1m
+          history: 30d
+          description: 'Condenser 2 temperature probe fault (digitalObjects.53 - mal-temp-cond2). 0=Probe OK, 1=Probe faulty or disconnected.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000006f4abc900000000000006f
+              expression: 'last(/Carel pCOWeb SNMP/carel.fault.cond.temp2.probe)=1'
+              name: 'Condenser Temperature Probe 2 Fault'
+              priority: AVERAGE
+              description: 'Condenser 2 temperature probe is faulty or disconnected.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        # --- Humidifier Alarms ---
+        - uuid: 0000000000704abc9000000000000070
+          name: 'Alarm: Humidifier High Current'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.54.0
+          key: carel.alarm.humid.high.current
+          delay: 1m
+          history: 30d
+          description: 'High current alarm in humidifier (digitalObjects.54 - malarm1-1). Indicates scale/limescale build-up or electrical fault. 0=Normal, 1=Alarm.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000714abc9000000000000071
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.humid.high.current)=1'
+              name: 'Humidifier High Current Alarm'
+              priority: AVERAGE
+              description: 'High current detected in humidifier. Scale/limescale build-up likely. Descale or replace electrode set.'
+              tags:
+                - tag: scope
+                  value: maintenance
+
+        - uuid: 0000000000724abc9000000000000072
+          name: 'Alarm: No Water in Humidifier'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.55.0
+          key: carel.alarm.humid.no.water
+          delay: 1m
+          history: 30d
+          description: 'No water supply alarm in humidifier (digitalObjects.55 - malarm1-3). 0=Water present, 1=No water detected (fill valve not opening or no supply).'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000734abc9000000000000073
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.humid.no.water)=1'
+              name: 'No Water in Humidifier Alarm'
+              priority: HIGH
+              description: 'No water supply detected in humidifier. Check water supply valve, float valve, and supply pressure.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000744abc9000000000000074
+          name: 'Alarm: No Current in Humidifier'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.56.0
+          key: carel.alarm.humid.no.current
+          delay: 1m
+          history: 30d
+          description: 'No current alarm in humidifier heating element (digitalObjects.56 - malarm1-2). 0=Normal, 1=No current (heater element open circuit or contactor fault).'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000754abc9000000000000075
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.humid.no.current)=1'
+              name: 'No Current in Humidifier Alarm'
+              priority: HIGH
+              description: 'No current detected in humidifier heating element. Check contactor, fuse, and heating electrode.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000764abc9000000000000076
+          name: 'Alarm: Humidifier Operating Hours Threshold'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.63.0
+          key: carel.alarm.humid.hours
+          delay: 5m
+          history: 30d
+          description: 'Humidifier operating hour threshold alarm (digitalObjects.63 - mal-h-humid). 0=OK, 1=Threshold exceeded. Threshold set by thr-h-humid (×1000 hours).'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000774abc9000000000000077
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.humid.hours)=1'
+              name: 'Humidifier Operating Hours Threshold Exceeded'
+              priority: WARNING
+              description: 'Humidifier has exceeded its operating hours threshold. Schedule maintenance (electrode replacement, descaling).'
+              tags:
+                - tag: scope
+                  value: maintenance
+
+        # --- Pressure and Safety Alarms ---
+        - uuid: 0000000000784abc9000000000000078
+          name: 'Alarm: High Pressure Circuit 1'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.58.0
+          key: carel.alarm.high.press.c1
+          delay: 1m
+          history: 30d
+          description: 'High refrigerant pressure alarm on circuit 1 (digitalObjects.58 - mal-high-press1). 0=Normal, 1=High pressure alarm.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000794abc9000000000000079
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.high.press.c1)=1'
+              name: 'High Pressure Alarm - Circuit 1'
+              priority: HIGH
+              description: 'High refrigerant pressure detected on circuit 1. Risk of equipment damage. Check condenser airflow and ambient temperature.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 00000000007a4abc900000000000007a
+          name: 'Alarm: High Pressure Circuit 2'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.59.0
+          key: carel.alarm.high.press.c2
+          delay: 1m
+          history: 30d
+          description: 'High refrigerant pressure alarm on circuit 2 (digitalObjects.59 - mal-high-press2). 0=Normal, 1=High pressure alarm.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000007b4abc900000000000007b
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.high.press.c2)=1'
+              name: 'High Pressure Alarm - Circuit 2'
+              priority: HIGH
+              description: 'High refrigerant pressure detected on circuit 2. Risk of equipment damage. Check condenser airflow and ambient temperature.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 00000000007c4abc900000000000007c
+          name: 'Alarm: Flood - Water Detected'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.60.0
+          key: carel.alarm.flood
+          delay: 1m
+          history: 30d
+          description: 'Flood/water detection alarm (digitalObjects.60 - mal-water). 0=No water detected, 1=Water detected (flood alarm).'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000007d4abc900000000000007d
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.flood)=1'
+              name: 'CRITICAL: Flood Alarm - Water Detected'
+              priority: DISASTER
+              description: 'Water detected under or near the HVAC unit (flood sensor activated). Risk of serious water damage.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 00000000007e4abc900000000000007e
+          name: 'Alarm: Auxiliary'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.61.0
+          key: carel.alarm.auxiliary
+          delay: 1m
+          history: 30d
+          description: 'Auxiliary alarm - user configurable (digitalObjects.61 - mal-aux). 0=No alarm, 1=Alarm active. Function depends on site configuration.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000007f4abc900000000000007f
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.auxiliary)=1'
+              name: 'Auxiliary Alarm Active'
+              priority: AVERAGE
+              description: 'Auxiliary alarm is active. Check controller display for specific details and site configuration.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000804abc9000000000000080
+          name: 'Alarm: Thermal Cut-Out + High Pressure - Compressor 1'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.62.0
+          key: carel.alarm.thermal.hp.comp1
+          delay: 1m
+          history: 30d
+          description: 'Thermal cut-out combined with high pressure alarm on compressor 1 (digitalObjects.62 - mal-overl-hp-c1). 0=Normal, 1=Alarm.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000814abc9000000000000081
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.thermal.hp.comp1)=1'
+              name: 'Compressor 1: Thermal Cut-Out / High Pressure Alarm'
+              priority: HIGH
+              description: 'Compressor 1 thermal cut-out and/or high pressure combined alarm triggered. Check compressor temperature and refrigerant pressure.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000824abc9000000000000082
+          name: 'Alarm: Thermal Cut-Out + High Pressure - Compressor 2'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.64.0
+          key: carel.alarm.thermal.hp.comp2
+          delay: 1m
+          history: 30d
+          description: 'Thermal cut-out combined with high pressure alarm on compressor 2 (digitalObjects.64 - mal-overl-hp-c2). 0=Normal, 1=Alarm.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000834abc9000000000000083
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.thermal.hp.comp2)=1'
+              name: 'Compressor 2: Thermal Cut-Out / High Pressure Alarm'
+              priority: HIGH
+              description: 'Compressor 2 thermal cut-out and/or high pressure combined alarm triggered.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000844abc9000000000000084
+          name: 'Alarm: Condenser Fan 1 Thermal Cut-Out'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.65.0
+          key: carel.alarm.cond.fan1.thermal
+          delay: 1m
+          history: 30d
+          description: 'Condenser fan 1 thermal cut-out alarm (digitalObjects.65 - mal-cond-fan1). 0=Normal, 1=Thermal cut-out triggered.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000854abc9000000000000085
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.cond.fan1.thermal)=1'
+              name: 'Condenser Fan 1 Thermal Cut-Out Alarm'
+              priority: HIGH
+              description: 'Condenser fan 1 thermal protection has triggered. Check fan motor temperature, bearings, and capacitor.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000864abc9000000000000086
+          name: 'Alarm: Condenser Fan 2 Thermal Cut-Out'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.66.0
+          key: carel.alarm.cond.fan2.thermal
+          delay: 1m
+          history: 30d
+          description: 'Condenser fan 2 thermal cut-out alarm (digitalObjects.66 - mal-cond-fan2). 0=Normal, 1=Thermal cut-out triggered.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000874abc9000000000000087
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.cond.fan2.thermal)=1'
+              name: 'Condenser Fan 2 Thermal Cut-Out Alarm'
+              priority: HIGH
+              description: 'Condenser fan 2 thermal protection has triggered. Check fan motor temperature, bearings, and capacitor.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 0000000000884abc9000000000000088
+          name: 'Alarm: Water Flow Fault'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.67.0
+          key: carel.alarm.water.flow
+          delay: 1m
+          history: 30d
+          description: 'Water flow switch alarm (digitalObjects.67 - mal-water-flow). 0=Normal water flow, 1=Flow fault. Triggers after delay configured in delay-water-flow parameter.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 0000000000894abc9000000000000089
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.water.flow)=1'
+              name: 'Water Flow Fault Alarm'
+              priority: HIGH
+              description: 'Water flow fault detected. Check circulation pump, flow switch, and water supply.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 00000000008a4abc900000000000008a
+          name: 'Alarm: Clock Card Fault'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.57.0
+          key: carel.alarm.clock.fault
+          delay: 5m
+          history: 30d
+          description: 'Clock card (RTC) fault alarm (digitalObjects.57 - mal-clock). 0=Clock OK, 1=Clock card fault. Time-band scheduling will be affected.'
+          valuemap:
+            name: 'Carel pCOWeb Alarm Status'
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 00000000008b4abc900000000000008b
+              expression: 'last(/Carel pCOWeb SNMP/carel.alarm.clock.fault)=1'
+              name: 'Clock Card Fault Alarm'
+              priority: WARNING
+              description: 'Clock card (RTC) fault detected. ON/OFF time-band scheduling and logging may not function correctly.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        # -----------------------------------------------------------------------
+        # Unit Control Status
+        # -----------------------------------------------------------------------
+        - uuid: 00000000008c4abc900000000000008c
+          name: 'Unit ON/OFF (Supervisor)'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.1.112.0
+          key: carel.unit.on.off
+          delay: 1m
+          history: 30d
+          description: 'Unit ON/OFF status as commanded by supervisor/BMS (digitalObjects.112 - on-off-boss). 0=Unit commanded OFF, 1=Unit commanded ON.'
+          valuemap:
+            name: 'Carel pCOWeb On/Off Status'
+          tags:
+            - tag: component
+              value: control
+
+        - uuid: 00000000008d4abc900000000000008d
+          name: 'EEV Valve Position - Driver 1'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.3.115.0
+          key: carel.valve.pos.d1
+          delay: 1m
+          history: 30d
+          description: 'Electronic expansion valve (EEV) step position for circuit 1 (integerObjects.115 - position-valve-d1). Range 0-9999 steps. 0=fully closed, 9999=fully open.'
+          tags:
+            - tag: component
+              value: refrigerant
+            - tag: circuit
+              value: '1'
+
+        - uuid: 00000000008e4abc900000000000008e
+          name: 'EEV Valve Position - Driver 2'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.3.116.0
+          key: carel.valve.pos.d2
+          delay: 1m
+          history: 30d
+          description: 'Electronic expansion valve (EEV) step position for circuit 2 (integerObjects.116 - position-valve-d2). Range 0-9999 steps. 0=fully closed, 9999=fully open.'
+          tags:
+            - tag: component
+              value: refrigerant
+            - tag: circuit
+              value: '2'
+
+        - uuid: 00000000008f4abc900000000000008f
+          name: 'Controller Hour'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.3.5.0
+          key: carel.clock.hour
+          delay: 5m
+          history: 7d
+          description: 'Current hour on the pCO controller internal clock (integerObjects.5 - hour). Range 0-23.'
+          tags:
+            - tag: component
+              value: system
+
+        - uuid: 0000000000904abc9000000000000090
+          name: 'Controller Minute'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.1.3.6.0
+          key: carel.clock.minute
+          delay: 5m
+          history: 7d
+          description: 'Current minute on the pCO controller internal clock (integerObjects.6 - minute). Range 0-59.'
+          tags:
+            - tag: component
+              value: system
+
+        # -----------------------------------------------------------------------
+        # Network Interface Monitoring (eth0 - IF-MIB)
+        # -----------------------------------------------------------------------
+        - uuid: 0000000000994abc9000000000000099
+          name: 'eth0: Operational Status'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.2.2.1.8.2
+          key: net.if.status[eth0]
+          delay: 1m
+          history: 30d
+          description: 'Operational status of the eth0 Ethernet interface (IF-MIB ifOperStatus.2). Confirmed present on real pCOWeb devices. 1=up means the link is active; any other value means the interface cannot carry traffic, which will also cause all SNMP monitoring to fail.'
+          valuemap:
+            name: 'IF-MIB Interface Operational Status'
+          tags:
+            - tag: component
+              value: network
+          triggers:
+            - uuid: 00000000009e4abc900000000000009e
+              expression: 'last(/Carel pCOWeb SNMP/net.if.status[eth0])<>1'
+              name: 'pCOWeb eth0: Ethernet interface is not up'
+              priority: HIGH
+              description: 'The eth0 Ethernet interface on the pCOWeb card is not in the operational up state (ifOperStatus ≠ 1). Check network cable, switch port, and link LED on the pCOWeb card. All SNMP monitoring will fail if this interface is down.'
+              tags:
+                - tag: scope
+                  value: availability
+
+        - uuid: 00000000009a4abc900000000000009a
+          name: 'eth0: Incoming Traffic'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.2.2.1.10.2
+          key: net.if.in[eth0]
+          delay: 5m
+          history: 30d
+          units: bps
+          description: 'Incoming traffic rate on the eth0 Ethernet interface (IF-MIB ifInOctets.2). Raw value is a cumulative octet counter; preprocessing calculates change per second and converts to bits per second. The physical link is 100 Mbps (100,000,000 bps).'
+          preprocessing:
+            - type: CHANGE_PER_SECOND
+              parameters: ['']
+            - type: MULTIPLIER
+              parameters: ['8']
+          tags:
+            - tag: component
+              value: network
+
+        - uuid: 00000000009b4abc900000000000009b
+          name: 'eth0: Outgoing Traffic'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.2.2.1.16.2
+          key: net.if.out[eth0]
+          delay: 5m
+          history: 30d
+          units: bps
+          description: 'Outgoing traffic rate on the eth0 Ethernet interface (IF-MIB ifOutOctets.2). Raw value is a cumulative octet counter; preprocessing calculates change per second and converts to bits per second. The physical link is 100 Mbps (100,000,000 bps).'
+          preprocessing:
+            - type: CHANGE_PER_SECOND
+              parameters: ['']
+            - type: MULTIPLIER
+              parameters: ['8']
+          tags:
+            - tag: component
+              value: network
+
+        - uuid: 00000000009c4abc900000000000009c
+          name: 'eth0: Incoming Errors'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.2.2.1.14.2
+          key: net.if.in.errors[eth0]
+          delay: 5m
+          history: 30d
+          description: 'Number of inbound packets that contained errors on the eth0 interface (IF-MIB ifInErrors.2). Cumulative counter since last reset. Non-zero and growing values indicate Ethernet signal issues, bad cabling, or duplex mismatch on the switch port.'
+          tags:
+            - tag: component
+              value: network
+
+        - uuid: 00000000009d4abc900000000000009d
+          name: 'eth0: Outgoing Errors'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.2.2.1.20.2
+          key: net.if.out.errors[eth0]
+          delay: 5m
+          history: 30d
+          description: 'Number of outbound packets that failed to transmit due to errors on eth0 (IF-MIB ifOutErrors.2). Cumulative counter since last reset. Non-zero and growing values may indicate hardware faults or collisions on the interface.'
+          tags:
+            - tag: component
+              value: network
+
+        # -----------------------------------------------------------------------
+        # Memory Monitoring (HOST-MIB - hrStorage)
+        # -----------------------------------------------------------------------
+        - uuid: 00000000009f4abc900000000000009f
+          name: 'Memory: Total Physical'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.25.2.2.0
+          key: vm.memory.total
+          delay: 1h
+          history: 7d
+          trends: 365d
+          units: B
+          description: 'Total physical RAM installed in the pCOWeb card (HOST-MIB hrMemorySize.0). Value is reported in kilobytes; the ×1024 preprocessing multiplier converts it to bytes for display. The pCOWeb hardware has 256 MB RAM (250704 KB confirmed on real device).'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters: ['1024']
+          tags:
+            - tag: component
+              value: memory
+
+        - uuid: 0000000000a04abc90000000000000a0
+          name: 'Memory: Used Physical'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.25.2.3.1.6.1
+          key: vm.memory.used
+          delay: 5m
+          history: 30d
+          units: B
+          description: 'Physical RAM currently in use (HOST-MIB hrStorageUsed.1, the Physical memory row of hrStorageTable). Allocation unit is 1024 bytes; multiplied by 1024 to convert to bytes. On a real pCOWeb, ~64 MB is used normally by pcod, nginx, snmpd and other daemons.'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters: ['1024']
+          tags:
+            - tag: component
+              value: memory
+          triggers:
+            - uuid: 0000000000a14abc90000000000000a1
+              expression: 'last(/Carel pCOWeb SNMP/vm.memory.used)/last(/Carel pCOWeb SNMP/vm.memory.total)*100>90'
+              name: 'pCOWeb: High memory usage (>90%)'
+              priority: AVERAGE
+              description: 'Physical memory usage on the pCOWeb card exceeds 90% of total RAM. This may indicate a memory leak in one of the pCOWeb daemons (pcod, nginx, tcpmodbus, etc.) or abnormally high concurrent activity. Consider rebooting the device if memory usage remains high.'
+              tags:
+                - tag: scope
+                  value: capacity
+
+      # -------------------------------------------------------------------------
+      # Discovery Rules
+      # -------------------------------------------------------------------------
+      discovery_rules:
+        - uuid: 0000000000914abc9000000000000091
+          name: 'pCO Unit Discovery'
+          type: SNMP_AGENT
+          snmp_oid: 'discovery[{#PCOID},.1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.0.10]'
+          key: carel.pco.discovery
+          delay: 1h
+          description: |
+            Discovers all pCO controller units connected to the pCOWeb interface via SNMP walk
+            of the pCOStatusgroup (1.3.6.1.4.1.9839.2.0.10).
+
+            For each discovered pCO unit ({#PCOID}), the following are monitored:
+              - Communication status: 0=Offline, 1=Initializing, 2=Online
+              - Communication error count from that pCO to the pCOWeb card
+
+            A trigger fires if any pCO unit is not in Online (2) state.
+          item_prototypes:
+            - uuid: 0000000000924abc9000000000000092
+              name: 'pCO Unit {#PCOID}: Communication Status'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.0.10.{#PCOID}'
+              key: 'carel.pco.status[{#PCOID}]'
+              delay: 1m
+              history: 30d
+              description: 'Communication status of pCO controller unit {#PCOID} (pCOStatusgroup.{#PCOID} - pCOIdX-Status). 0=Offline, 1=Initializing, 2=Online.'
+              valuemap:
+                name: 'Carel pCOWeb pCO Status'
+              tags:
+                - tag: component
+                  value: pco
+                - tag: pco
+                  value: '{#PCOID}'
+              trigger_prototypes:
+                - uuid: 0000000000934abc9000000000000093
+                  expression: 'last(/Carel pCOWeb SNMP/carel.pco.status[{#PCOID}])<>2'
+                  name: 'pCO Unit {#PCOID} is not Online'
+                  priority: HIGH
+                  description: 'pCO controller unit {#PCOID} is not in Online state. Check pLAN network cable and pCO controller power.'
+                  tags:
+                    - tag: scope
+                      value: availability
+
+            - uuid: 0000000000944abc9000000000000094
+              name: 'pCO Unit {#PCOID}: Communication Errors'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.9839.{$CAREL_APP_OID}.2.0.11.{#PCOID}'
+              key: 'carel.pco.errors[{#PCOID}]'
+              delay: 5m
+              history: 30d
+              description: 'Number of communication errors from pCO controller unit {#PCOID} to pCOWeb (pCOErrorsNumbergroup.{#PCOID} - pCOIdX-ErrorsNumber). Accumulates since last reset.'
+              tags:
+                - tag: component
+                  value: pco
+                - tag: pco
+                  value: '{#PCOID}'
+              trigger_prototypes:
+                - uuid: 0000000000954abc9000000000000095
+                  expression: 'last(/Carel pCOWeb SNMP/carel.pco.errors[{#PCOID}])>0'
+                  name: 'pCO Unit {#PCOID}: Communication Errors Detected'
+                  priority: WARNING
+                  description: 'Communication errors detected between pCOWeb and pCO controller unit {#PCOID}. Check pLAN serial connection cable and termination.'
+                  tags:
+                    - tag: scope
+                      value: availability
+
+        - uuid: 0000000000a24abc90000000000000a2
+          name: 'pCOWeb Critical Process Discovery'
+          type: SNMP_AGENT
+          snmp_oid: 'discovery[{#HRSWRUNNAME},.1.3.6.1.2.1.25.4.2.1.2]'
+          key: pcoweb.process.discovery
+          delay: 5m
+          description: |
+            Discovers critical pCOWeb system daemons by walking the HOST-MIB
+            hrSWRunName table (1.3.6.1.2.1.25.4.2.1.2). The filter limits discovery
+            to the following pCOWeb-specific and supporting processes:
+              pcod         — pCO protocol daemon (communicates with pCO controller via pLAN)
+              tcpmodbus    — Modbus TCP bridge daemon
+              pcotrapd     — SNMP trap daemon (sends traps to management systems)
+              pcomaild     — Email alert delivery daemon
+              pcoftppushd  — FTP push daemon (uploads logs/data to FTP server)
+              webud        — Web update daemon (handles firmware and config updates)
+              nginx        — Web server (provides pCOWeb web interface)
+
+            A trigger fires if any of these processes stops responding for more than
+            10 minutes (no data). Note: because PIDs change between reboots, discovered
+            items use the PID as the SNMP index; on restart the old item becomes
+            unsupported and a new one is discovered within 5 minutes.
+          filter:
+            evaltype: AND
+            conditions:
+              - macro: '{#HRSWRUNNAME}'
+                value: '^(pcod|tcpmodbus|pcotrapd|pcomaild|pcoftppushd|webud|nginx)$'
+                operator: MATCHES_REGEX
+                formulaid: A
+          item_prototypes:
+            - uuid: 0000000000a34abc90000000000000a3
+              name: 'Process {#HRSWRUNNAME}: Run Status'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.2.1.25.4.2.1.7.{#SNMPINDEX}'
+              key: 'pcoweb.process.status[{#SNMPINDEX}]'
+              delay: 2m
+              history: 7d
+              description: 'Run status of pCOWeb process {#HRSWRUNNAME} (PID {#SNMPINDEX}) from HOST-MIB hrSWRunStatus. 1=running, 2=runnable (ready but waiting for CPU), 3=notRunnable (sleeping/waiting for I/O), 4=invalid (zombie/terminating). If the process stops completely, the OID disappears and this item will show no data.'
+              valuemap:
+                name: 'HOST-MIB Process Run Status'
+              tags:
+                - tag: component
+                  value: process
+                - tag: process
+                  value: '{#HRSWRUNNAME}'
+              trigger_prototypes:
+                - uuid: 0000000000a44abc90000000000000a4
+                  expression: 'nodata(/Carel pCOWeb SNMP/pcoweb.process.status[{#SNMPINDEX}],10m)=1 or last(/Carel pCOWeb SNMP/pcoweb.process.status[{#SNMPINDEX}])>2'
+                  name: 'pCOWeb process {#HRSWRUNNAME} is not running'
+                  priority: HIGH
+                  description: 'Critical pCOWeb process {#HRSWRUNNAME} (PID {#SNMPINDEX}) is not running or has stopped responding. No data for 10 minutes indicates the process has terminated. If pcod stops, the pCO controller link is lost. Reboot the pCOWeb device if the process does not restart automatically.'
+                  tags:
+                    - tag: scope
+                      value: availability
+
+      macros:
+        - macro: '{$SNMP_COMMUNITY}'
+          value: public
+          description: 'SNMP community string for SNMPv1/v2c access to the pCOWeb device.'
+
+        - macro: '{$CAREL_APP_OID}'
+          value: '2606'
+          description: 'Application OID sub-identifier inserted by the pCOWeb between the enterprise root (1.3.6.1.4.1.9839) and the rest of the OID tree. This value is generated by the pCOWeb for each specific pCO application and differs between devices. Find the correct value by running: snmpwalk -v2c -c <community> <ip> 1.3.6.1.4.1.9839 and reading the second OID component after 9839.'
+
+      valuemaps:
+        - uuid: 0000000000964abc9000000000000096
+          name: 'Carel pCOWeb Alarm Status'
+          mappings:
+            - value: '0'
+              newvalue: 'OK'
+            - value: '1'
+              newvalue: 'Alarm'
+
+        - uuid: 0000000000974abc9000000000000097
+          name: 'Carel pCOWeb On/Off Status'
+          mappings:
+            - value: '0'
+              newvalue: 'Off'
+            - value: '1'
+              newvalue: 'On'
+
+        - uuid: 0000000000984abc9000000000000098
+          name: 'Carel pCOWeb pCO Status'
+          mappings:
+            - value: '0'
+              newvalue: 'Offline'
+            - value: '1'
+              newvalue: 'Initializing'
+            - value: '2'
+              newvalue: 'Online'
+
+        - uuid: 0000000000a54abc90000000000000a5
+          name: 'IF-MIB Interface Operational Status'
+          mappings:
+            - value: '1'
+              newvalue: 'up'
+            - value: '2'
+              newvalue: 'down'
+            - value: '3'
+              newvalue: 'testing'
+            - value: '4'
+              newvalue: 'unknown'
+            - value: '5'
+              newvalue: 'dormant'
+            - value: '6'
+              newvalue: 'notPresent'
+            - value: '7'
+              newvalue: 'lowerLayerDown'
+
+        - uuid: 0000000000a64abc90000000000000a6
+          name: 'HOST-MIB Process Run Status'
+          mappings:
+            - value: '1'
+              newvalue: 'running'
+            - value: '2'
+              newvalue: 'runnable'
+            - value: '3'
+              newvalue: 'notRunnable'
+            - value: '4'
+              newvalue: 'invalid'
